@@ -1,0 +1,596 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Food or Friend? — Live ML Classifier &amp; Grad-CAM Demo</title>
+  <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.min.js"></script>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --card: #ffffff;
+      --text: #0f172a;
+      --muted: #475569;
+      --accent: #ea580c;
+      --accent-hover: #c2410c;
+      --accent-soft: #fff7ed;
+      --border: #e2e8f0;
+      --green: #15803d;
+      --green-soft: #f0fdf4;
+      --red: #b91c1c;
+      --red-soft: #fef2f2;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); line-height: 1.5; }
+    .wrap { max-width: 1020px; margin: 0 auto; padding: 28px 18px 64px; }
+    header { text-align: center; margin-bottom: 22px; }
+    header h1 { margin: 0 0 8px; font-size: 2.2rem; letter-spacing: -0.02em; }
+    header p { margin: 0 auto; max-width: 700px; color: var(--muted); }
+    .status-bar {
+      display: inline-flex; align-items: center; gap: 8px; margin-top: 12px;
+      padding: 5px 14px; border-radius: 999px; font-size: 0.85rem; font-weight: 600;
+      background: var(--card); border: 1px solid var(--border); color: var(--muted);
+    }
+    .status-dot { width: 9px; height: 9px; border-radius: 50%; background: #f59e0b; }
+    .status-dot.ready { background: #16a34a; }
+    .status-dot.error { background: #dc2626; }
+    .tabs { display: flex; gap: 10px; justify-content: center; margin: 22px 0; flex-wrap: wrap; }
+    .tab-btn {
+      padding: 10px 18px; border: 1px solid var(--border); background: var(--card);
+      border-radius: 999px; cursor: pointer; font-weight: 600; color: var(--muted);
+      transition: all 0.15s ease;
+    }
+    .tab-btn:hover { border-color: var(--accent); color: var(--accent); }
+    .tab-btn.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+    .panel { display: none; }
+    .panel.active { display: block; }
+    .card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 16px;
+      padding: 22px; box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04); margin-bottom: 18px;
+    }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 18px; }
+    img.preview, canvas.preview {
+      width: 100%; max-height: 340px; object-fit: contain;
+      border-radius: 10px; border: 1px solid var(--border); background: #f1f5f9;
+      display: block;
+    }
+    .dropzone {
+      border: 2px dashed #cbd5e1; border-radius: 14px; padding: 24px 18px;
+      text-align: center; background: #f8fafc; cursor: pointer; transition: border-color 0.15s, background 0.15s;
+    }
+    .dropzone.dragover { border-color: var(--accent); background: var(--accent-soft); }
+    .btn {
+      padding: 10px 16px; border-radius: 10px; border: none; cursor: pointer;
+      font-weight: 600; font-size: 0.94rem; transition: background 0.15s ease;
+      display: inline-flex; align-items: center; gap: 6px;
+    }
+    .btn-primary { background: var(--accent); color: #fff; }
+    .btn-primary:hover { background: var(--accent-hover); }
+    .btn-secondary { background: #e2e8f0; color: var(--text); }
+    .btn-secondary:hover { background: #cbd5e1; }
+    .pill {
+      display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 0.8rem;
+      font-weight: 600; background: var(--accent-soft); color: var(--accent);
+    }
+    .prob-row { margin-top: 10px; }
+    .prob-label { display: flex; justify-content: space-between; font-size: 0.9rem; font-weight: 600; margin-bottom: 4px; }
+    .prob-track { height: 10px; background: #e2e8f0; border-radius: 999px; overflow: hidden; }
+    .prob-fill { height: 100%; background: var(--accent); border-radius: 999px; transition: width 0.25s ease; }
+    .prob-fill.animal { background: #2563eb; }
+    .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(195px, 1fr)); gap: 14px; margin: 14px 0; }
+    .stat-box { background: var(--bg); padding: 16px; border-radius: 12px; border: 1px solid var(--border); text-align: center; }
+    .stat-num { font-size: 1.85rem; font-weight: 800; color: var(--accent); }
+    .filter-row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+    .filter-chip {
+      padding: 5px 12px; border-radius: 999px; border: 1px solid var(--border);
+      background: var(--bg); color: var(--muted); cursor: pointer; font-size: 0.85rem; font-weight: 600;
+    }
+    .filter-chip.active { background: var(--text); color: #fff; border-color: var(--text); }
+    .thumbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(105px, 1fr)); gap: 10px; margin-top: 14px; }
+    .thumb {
+      border: 2px solid transparent; border-radius: 10px; overflow: hidden; cursor: pointer;
+      background: var(--card); text-align: center; font-size: 0.74rem; padding-bottom: 5px;
+      border-color: var(--border);
+    }
+    .thumb.selected { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(234, 88, 12, 0.2); }
+    .thumb img { width: 100%; height: 78px; object-fit: cover; display: block; }
+    .sample-strip { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 12px; }
+    .sample-btn {
+      padding: 5px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--card);
+      cursor: pointer; font-size: 0.82rem; font-weight: 600; color: var(--text);
+    }
+    .sample-btn:hover { border-color: var(--accent); color: var(--accent); }
+    .result-banner { padding: 14px 16px; border-radius: 12px; background: var(--bg); border: 1px solid var(--border); margin-top: 14px; }
+    footer { text-align: center; margin-top: 28px; color: var(--muted); font-size: 0.88rem; }
+    footer a { color: var(--accent); text-decoration: none; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>🍕🐶 Food or Friend?</h1>
+      <p>
+        A fine-tuned <strong>ResNet-18</strong> Food vs. Animal classifier with live <strong>Grad-CAM</strong> visual attention heatmaps — running <strong>100% in your browser</strong> via ONNX Runtime Web.
+      </p>
+      <div class="status-bar" id="model-status">
+        <span class="status-dot" id="status-dot"></span>
+        <span id="status-text">Loading ResNet-18 ONNX model...</span>
+      </div>
+    </header>
+
+    <div class="tabs">
+      <button class="tab-btn active" onclick="showTab('live', this)">1. Live Classifier + Grad-CAM</button>
+      <button class="tab-btn" onclick="showTab('quiz', this)">2. Lookalike Quiz</button>
+      <button class="tab-btn" onclick="showTab('explorer', this)">3. Grad-CAM Explorer</button>
+      <button class="tab-btn" onclick="showTab('method', this)">4. Benchmark &amp; Method</button>
+    </div>
+
+    <!-- TAB 1: LIVE IN-BROWSER ONNX CLASSIFIER -->
+    <div id="tab-live" class="panel active">
+      <div class="card">
+        <div class="dropzone" id="dropzone" onclick="document.getElementById('file-input').click()">
+          <div style="font-size:1.1rem;font-weight:700;margin-bottom:4px;">📤 Upload or Drop Any Image</div>
+          <div style="color:var(--muted);font-size:0.9rem;">
+            Runs ResNet-18 + Grad-CAM locally in your browser (images never leave your device).
+          </div>
+          <input id="file-input" type="file" accept="image/*" style="display:none;" onchange="handleFileSelect(event)" />
+        </div>
+
+        <div class="sample-strip" id="quick-samples">
+          <span style="font-size:0.85rem;color:var(--muted);font-weight:600;">Quick test images:</span>
+        </div>
+
+        <div id="live-output" style="display:none;margin-top:18px;">
+          <div class="grid-2">
+            <div>
+              <canvas id="live-orig-canvas" class="preview"></canvas>
+              <div style="text-align:center;font-size:0.85rem;color:var(--muted);margin-top:5px;">Input Image</div>
+            </div>
+            <div>
+              <canvas id="live-cam-canvas" class="preview"></canvas>
+              <div style="text-align:center;font-size:0.85rem;color:var(--muted);margin-top:5px;">Live Grad-CAM Attention Heatmap</div>
+            </div>
+          </div>
+
+          <div class="result-banner" id="live-result-banner">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+              <div id="live-pred-title" style="font-size:1.2rem;font-weight:800;"></div>
+              <span class="pill" id="live-timing"></span>
+            </div>
+            <div class="prob-row">
+              <div class="prob-label"><span>🐶 Animal (Friend)</span><span id="prob-animal-text">0%</span></div>
+              <div class="prob-track"><div class="prob-fill animal" id="prob-animal-bar" style="width:0%"></div></div>
+            </div>
+            <div class="prob-row">
+              <div class="prob-label"><span>🍕 Food</span><span id="prob-food-text">0%</span></div>
+              <div class="prob-track"><div class="prob-fill" id="prob-food-bar" style="width:0%"></div></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 2: LOOKALIKE QUIZ -->
+    <div id="tab-quiz" class="panel">
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px;">
+          <div>
+            <span class="pill" id="quiz-tag">Lookalike Challenge</span>
+            <span id="quiz-score" style="margin-left:10px;font-weight:600;color:var(--muted);">Score: 0 / 0</span>
+          </div>
+          <button class="btn btn-secondary" onclick="nextQuiz()">🎲 Next Mystery Image</button>
+        </div>
+
+        <div class="grid-2">
+          <div>
+            <img id="quiz-img" class="preview" alt="Mystery lookalike" />
+            <div style="margin-top:14px;display:flex;gap:10px;flex-wrap:wrap;">
+              <button class="btn btn-primary" onclick="guessQuiz('animal')">🐶 Animal (Friend)</button>
+              <button class="btn btn-primary" onclick="guessQuiz('food')">🍕 Food</button>
+            </div>
+          </div>
+          <div id="quiz-reveal" style="display:none;">
+            <img id="quiz-cam" class="preview" alt="Grad-CAM heatmap" />
+            <div id="quiz-feedback" class="result-banner"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 3: GRAD-CAM EXPLORER -->
+    <div id="tab-explorer" class="panel">
+      <div class="card">
+        <p style="margin:0;color:var(--muted);">
+          Inspect pre-computed predictions and <strong>Grad-CAM</strong> attention maps across standard validation images and deceptive lookalikes.
+        </p>
+        <div class="filter-row" id="explorer-filters">
+          <button class="filter-chip active" onclick="setFilter('all', this)">All</button>
+          <button class="filter-chip" onclick="setFilter('lookalike', this)">Lookalike Challenge</button>
+          <button class="filter-chip" onclick="setFilter('val', this)">Standard Validation</button>
+          <button class="filter-chip" onclick="setFilter('mistakes', this)">AI Mistakes</button>
+        </div>
+
+        <div class="grid-2" style="margin-top:16px;">
+          <div>
+            <img id="exp-orig" class="preview" alt="Original" />
+            <div style="text-align:center;font-size:0.85rem;color:var(--muted);margin-top:4px;">Original Image</div>
+          </div>
+          <div>
+            <img id="exp-cam" class="preview" alt="Grad-CAM" />
+            <div style="text-align:center;font-size:0.85rem;color:var(--muted);margin-top:4px;">Grad-CAM Attention Heatmap</div>
+          </div>
+        </div>
+        <div id="exp-details" class="result-banner"></div>
+        <div class="thumbs" id="thumb-grid"></div>
+      </div>
+    </div>
+
+    <!-- TAB 4: BENCHMARK & METHOD -->
+    <div id="tab-method" class="panel">
+      <div class="card">
+        <h2 style="margin-top:0;">Evaluation: Standard vs. Lookalike Stress-Test</h2>
+        <div class="stats" id="benchmark-stats"></div>
+        <p id="benchmark-takeaway">
+          <strong>Key Insight:</strong> While standard food and animal photos are separated easily, visual lookalikes (curled fur resembling croissants, golden fried textures resembling poodles, spotted patterns resembling cookies) cause a noticeable accuracy drop and occasional high-confidence misclassifications.
+        </p>
+        <h3>Project Workflow</h3>
+        <ol id="workflow-list">
+          <li><strong>Structured Taxonomy:</strong> Balanced food, animal, and adversarial lookalike search queries.</li>
+          <li><strong>Automated Data Pipeline:</strong> Collected images via Openverse API, verified resolution, deduplicated by MD5 hash, and split into train, validation, and lookalike test sets.</li>
+          <li><strong>Transfer Learning + Interpretability:</strong> Fine-tuned <code>ResNet-18</code> and exported both class logits and <code>Grad-CAM</code> spatial attention maps to ONNX for zero-backend browser inference.</li>
+        </ol>
+      </div>
+    </div>
+
+    <footer>
+      Built with PyTorch, ResNet-18, Grad-CAM &amp; ONNX Runtime Web ·
+      <a href="https://github.com/julievanrooijen/ml_project_julie" target="_blank" rel="noopener">View Source on GitHub</a>
+    </footer>
+  </div>
+
+  <script>
+    let DATA = null;
+    let ITEMS = [];
+    let CLASS_NAMES = ['animal', 'food'];
+    let ortSession = null;
+    let quizPool = [];
+    let quizIdx = 0, correctCount = 0, totalCount = 0, answered = false;
+    let currentFilter = 'all';
+
+    function showTab(name, btn) {
+      document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+      document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+      document.getElementById('tab-' + name).classList.add('active');
+      btn.classList.add('active');
+    }
+
+    function setModelStatus(state, text) {
+      const dot = document.getElementById('status-dot');
+      dot.className = 'status-dot ' + state;
+      document.getElementById('status-text').textContent = text;
+    }
+
+    // Jet-like colormap matching OpenCV COLORMAP_JET (0..1 -> [R, G, B])
+    function jetColor(v) {
+      const r = Math.max(0, Math.min(255, Math.round(255 * Math.min(4 * v - 1.5, -4 * v + 4.5))));
+      const g = Math.max(0, Math.min(255, Math.round(255 * Math.min(4 * v - 0.5, -4 * v + 3.5))));
+      const b = Math.max(0, Math.min(255, Math.round(255 * Math.min(4 * v + 0.5, -4 * v + 2.5))));
+      return [r, g, b];
+    }
+
+    function softmax(logits) {
+      const maxVal = Math.max(...logits);
+      const exps = logits.map(x => Math.exp(x - maxVal));
+      const sum = exps.reduce((a, b) => a + b, 0);
+      return exps.map(e => e / sum);
+    }
+
+    // Bilinear interpolation of 7x7 CAM grid to (w, h)
+    function sampleBilinear(grid, gw, gh, xNorm, yNorm) {
+      const gx = Math.max(0, Math.min(gw - 1, xNorm * (gw - 1)));
+      const gy = Math.max(0, Math.min(gh - 1, yNorm * (gh - 1)));
+      const x0 = Math.floor(gx), y0 = Math.floor(gy);
+      const x1 = Math.min(gw - 1, x0 + 1), y1 = Math.min(gh - 1, y0 + 1);
+      const dx = gx - x0, dy = gy - y0;
+      const v00 = grid[y0 * gw + x0];
+      const v10 = grid[y0 * gw + x1];
+      const v01 = grid[y1 * gw + x0];
+      const v11 = grid[y1 * gw + x1];
+      return (1 - dx) * (1 - dy) * v00 + dx * (1 - dy) * v10 + (1 - dx) * dy * v01 + dx * dy * v11;
+    }
+
+    async function initApp() {
+      // 1. Load showcase data
+      try {
+        const res = await fetch('./assets/showcase_data.json');
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        DATA = await res.json();
+        ITEMS = DATA.items || [];
+        if (DATA.class_names) CLASS_NAMES = DATA.class_names;
+        renderBenchmark();
+        setupQuiz();
+        renderExplorerThumbs();
+        setupQuickSamples();
+      } catch (err) {
+        console.error('Failed to load showcase_data.json:', err);
+      }
+
+      // 2. Load ONNX model in browser
+      try {
+        ort.env.wasm.wasmPaths = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/';
+        ort.env.wasm.numThreads = 1;
+        ortSession = await ort.InferenceSession.create('./assets/food_or_friend.onnx', {
+          executionProviders: ['wasm']
+        });
+        setModelStatus('ready', 'ResNet-18 ONNX ready (in-browser inference)');
+      } catch (err) {
+        console.error('ONNX load error:', err);
+        setModelStatus('error', 'Could not load ONNX model: ' + err.message);
+      }
+    }
+
+    function renderBenchmark() {
+      if (!DATA || !DATA.metrics) return;
+      const m = DATA.metrics;
+      const drop = (m.val_acc - m.look_acc).toFixed(1);
+      document.getElementById('benchmark-stats').innerHTML = `
+        <div class="stat-box"><div class="stat-num">${m.val_acc.toFixed(1)}%</div><div>Standard Validation (${m.val_correct}/${m.val_total})</div></div>
+        <div class="stat-box"><div class="stat-num">${m.look_acc.toFixed(1)}%</div><div>Lookalike Test Set (${m.look_correct}/${m.look_total})</div></div>
+        <div class="stat-box"><div class="stat-num">-${drop}%</div><div>Accuracy Drop on Lookalikes</div></div>
+        <div class="stat-box"><div class="stat-num">${m.total_clean}</div><div>Clean Deduplicated Images</div></div>
+      `;
+    }
+
+    function setupQuickSamples() {
+      const strip = document.getElementById('quick-samples');
+      if (!ITEMS.length) return;
+      const picks = [];
+      const valSample = ITEMS.find(x => x.category === 'Standard Validation');
+      const lookAnimal = ITEMS.find(x => x.category === 'Lookalike Challenge' && x.true_label === 'animal');
+      const lookFood = ITEMS.find(x => x.category === 'Lookalike Challenge' && x.true_label === 'food');
+      const mistake = ITEMS.find(x => x.pred_label !== x.true_label);
+      [valSample, lookAnimal, lookFood, mistake].forEach(it => {
+        if (it && !picks.includes(it)) picks.push(it);
+      });
+      picks.slice(0, 4).forEach((item, i) => {
+        const btn = document.createElement('button');
+        btn.className = 'sample-btn';
+        btn.textContent = `${item.true_label === 'animal' ? '🐶' : '🍕'} Sample ${i + 1} (${item.name.slice(0, 18)})`;
+        btn.onclick = () => runImageSrc('data:image/jpeg;base64,' + item.orig_b64);
+        strip.appendChild(btn);
+      });
+    }
+
+    function handleFileSelect(event) {
+      const file = event.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = e => runImageSrc(e.target.result);
+      reader.readAsDataURL(file);
+    }
+
+    const dz = document.getElementById('dropzone');
+    dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('dragover'); });
+    dz.addEventListener('dragleave', () => dz.classList.remove('dragover'));
+    dz.addEventListener('drop', e => {
+      e.preventDefault();
+      dz.classList.remove('dragover');
+      const file = e.dataTransfer.files[0];
+      if (file) {
+        const reader = new FileReader();
+        reader.onload = ev => runImageSrc(ev.target.result);
+        reader.readAsDataURL(file);
+      }
+    });
+
+    async function runImageSrc(src) {
+      const img = new Image();
+      img.onload = async () => {
+        document.getElementById('live-output').style.display = 'block';
+
+        // Draw display original (capped to max 520px side for fast canvas blending)
+        const scale = Math.min(1, 520 / Math.max(img.width, img.height));
+        const dispW = Math.max(1, Math.round(img.width * scale));
+        const dispH = Math.max(1, Math.round(img.height * scale));
+
+        const origCanvas = document.getElementById('live-orig-canvas');
+        origCanvas.width = dispW;
+        origCanvas.height = dispH;
+        const origCtx = origCanvas.getContext('2d');
+        origCtx.drawImage(img, 0, 0, dispW, dispH);
+
+        if (!ortSession) {
+          document.getElementById('live-pred-title').textContent = 'Model is still loading — please try again in a moment.';
+          return;
+        }
+
+        const t0 = performance.now();
+
+        // Preprocess to 224x224 NCHW ImageNet-normalized float32
+        const prepCanvas = document.createElement('canvas');
+        prepCanvas.width = 224;
+        prepCanvas.height = 224;
+        const prepCtx = prepCanvas.getContext('2d');
+        prepCtx.drawImage(img, 0, 0, 224, 224);
+        const rgba = prepCtx.getImageData(0, 0, 224, 224).data;
+
+        const mean = [0.485, 0.456, 0.406];
+        const std = [0.229, 0.224, 0.225];
+        const plane = 224 * 224;
+        const floatData = new Float32Array(3 * plane);
+        for (let i = 0; i < plane; i++) {
+          const r = rgba[i * 4] / 255.0;
+          const g = rgba[i * 4 + 1] / 255.0;
+          const b = rgba[i * 4 + 2] / 255.0;
+          floatData[i] = (r - mean[0]) / std[0];
+          floatData[plane + i] = (g - mean[1]) / std[1];
+          floatData[2 * plane + i] = (b - mean[2]) / std[2];
+        }
+
+        const inputName = ortSession.inputNames[0];
+        const tensor = new ort.Tensor('float32', floatData, [1, 3, 224, 224]);
+        const outputs = await ortSession.run({ [inputName]: tensor });
+
+        const logits = Array.from(outputs[ortSession.outputNames[0]].data);
+        const camData = outputs[ortSession.outputNames[1]].data; // [1, 2, 7, 7]
+        const probs = softmax(logits);
+        const predIdx = probs[0] >= probs[1] ? 0 : 1;
+        const predLabel = CLASS_NAMES[predIdx];
+
+        const animalIdx = CLASS_NAMES.indexOf('animal');
+        const foodIdx = CLASS_NAMES.indexOf('food');
+        const animalPct = probs[animalIdx] * 100;
+        const foodPct = probs[foodIdx] * 100;
+
+        // Extract 7x7 CAM for predicted class and normalize
+        const camOffset = predIdx * 49;
+        const camGrid = new Float32Array(49);
+        let camMax = 0;
+        for (let i = 0; i < 49; i++) {
+          const val = Math.max(0, camData[camOffset + i]);
+          camGrid[i] = val;
+          if (val > camMax) camMax = val;
+        }
+        if (camMax > 0) {
+          for (let i = 0; i < 49; i++) camGrid[i] /= camMax;
+        }
+
+        // Overlay Grad-CAM onto display canvas
+        const camCanvas = document.getElementById('live-cam-canvas');
+        camCanvas.width = dispW;
+        camCanvas.height = dispH;
+        const camCtx = camCanvas.getContext('2d');
+        const origImgData = origCtx.getImageData(0, 0, dispW, dispH);
+        const outImgData = camCtx.createImageData(dispW, dispH);
+
+        for (let y = 0; y < dispH; y++) {
+          const yn = dispH > 1 ? y / (dispH - 1) : 0;
+          for (let x = 0; x < dispW; x++) {
+            const xn = dispW > 1 ? x / (dispW - 1) : 0;
+            const v = sampleBilinear(camGrid, 7, 7, xn, yn);
+            const [hr, hg, hb] = jetColor(v);
+            const p = (y * dispW + x) * 4;
+            outImgData.data[p]     = Math.round(0.55 * origImgData.data[p]     + 0.45 * hr);
+            outImgData.data[p + 1] = Math.round(0.55 * origImgData.data[p + 1] + 0.45 * hg);
+            outImgData.data[p + 2] = Math.round(0.55 * origImgData.data[p + 2] + 0.45 * hb);
+            outImgData.data[p + 3] = 255;
+          }
+        }
+        camCtx.putImageData(outImgData, 0, 0);
+
+        const elapsed = Math.round(performance.now() - t0);
+        const emoji = predLabel === 'animal' ? '🐶' : '🍕';
+        const conf = probs[predIdx] * 100;
+        document.getElementById('live-pred-title').textContent =
+          `${emoji} Prediction: ${predLabel.toUpperCase()} (${conf.toFixed(1)}% confidence)`;
+        document.getElementById('live-timing').textContent = `${elapsed} ms in-browser`;
+        document.getElementById('prob-animal-text').textContent = `${animalPct.toFixed(1)}%`;
+        document.getElementById('prob-food-text').textContent = `${foodPct.toFixed(1)}%`;
+        document.getElementById('prob-animal-bar').style.width = `${animalPct.toFixed(1)}%`;
+        document.getElementById('prob-food-bar').style.width = `${foodPct.toFixed(1)}%`;
+      };
+      img.src = src;
+    }
+
+    // Quiz logic
+    function setupQuiz() {
+      quizPool = ITEMS.filter(x => x.category === 'Lookalike Challenge');
+      if (!quizPool.length) quizPool = [...ITEMS];
+      for (let i = quizPool.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [quizPool[i], quizPool[j]] = [quizPool[j], quizPool[i]];
+      }
+      quizIdx = 0;
+      renderQuiz();
+    }
+
+    function renderQuiz() {
+      if (!quizPool.length) return;
+      const item = quizPool[quizIdx % quizPool.length];
+      answered = false;
+      document.getElementById('quiz-tag').textContent = item.category;
+      document.getElementById('quiz-img').src = 'data:image/jpeg;base64,' + item.orig_b64;
+      document.getElementById('quiz-reveal').style.display = 'none';
+    }
+
+    function guessQuiz(userGuess) {
+      if (answered || !quizPool.length) return;
+      answered = true;
+      const item = quizPool[quizIdx % quizPool.length];
+      totalCount++;
+      const userRight = (userGuess === item.true_label);
+      if (userRight) correctCount++;
+      document.getElementById('quiz-score').textContent = `Score: ${correctCount} / ${totalCount}`;
+      document.getElementById('quiz-cam').src = 'data:image/jpeg;base64,' + item.cam_b64;
+      const aiRight = (item.pred_label === item.true_label);
+      document.getElementById('quiz-feedback').innerHTML = `
+        <div style="font-weight:700;font-size:1.05rem;color:${userRight ? 'var(--green)' : 'var(--red)'};">
+          ${userRight ? '✅ Spot on!' : '❌ Tricked on that one!'}
+        </div>
+        <p style="margin:6px 0 0;">
+          <strong>Actual Label:</strong> ${item.true_label.toUpperCase()}<br/>
+          <strong>ResNet-18 Prediction:</strong> ${item.pred_label.toUpperCase()} (${aiRight ? 'Correct' : 'Fooled!'})<br/>
+          <span style="color:var(--muted);font-size:0.9rem;">Animal: ${item.animal_prob}% | Food: ${item.food_prob}%</span>
+        </p>
+      `;
+      document.getElementById('quiz-reveal').style.display = 'block';
+    }
+
+    function nextQuiz() {
+      quizIdx++;
+      renderQuiz();
+    }
+
+    // Explorer logic
+    function getFilteredItems() {
+      if (currentFilter === 'lookalike') return ITEMS.filter(x => x.category === 'Lookalike Challenge');
+      if (currentFilter === 'val') return ITEMS.filter(x => x.category === 'Standard Validation');
+      if (currentFilter === 'mistakes') return ITEMS.filter(x => x.pred_label !== x.true_label);
+      return ITEMS;
+    }
+
+    function setFilter(filterName, btn) {
+      currentFilter = filterName;
+      document.querySelectorAll('.filter-chip').forEach(c => c.classList.remove('active'));
+      btn.classList.add('active');
+      renderExplorerThumbs();
+    }
+
+    function renderExplorerThumbs() {
+      const filtered = getFilteredItems();
+      const thumbGrid = document.getElementById('thumb-grid');
+      thumbGrid.innerHTML = '';
+      if (!filtered.length) {
+        thumbGrid.innerHTML = '<div style="color:var(--muted);">No items match this filter.</div>';
+        return;
+      }
+      filtered.forEach((item, idx) => {
+        const div = document.createElement('div');
+        div.className = 'thumb';
+        div.onclick = () => selectExplorer(filtered, idx);
+        const badge = item.pred_label === item.true_label ? '✓' : '✗';
+        div.innerHTML = `<img src="data:image/jpeg;base64,${item.orig_b64}" alt="${item.name}" /><div>${badge} ${item.true_label.toUpperCase()}</div>`;
+        thumbGrid.appendChild(div);
+      });
+      selectExplorer(filtered, 0);
+    }
+
+    function selectExplorer(list, idx) {
+      const item = list[idx];
+      document.querySelectorAll('.thumb').forEach((t, i) => t.classList.toggle('selected', i === idx));
+      document.getElementById('exp-orig').src = 'data:image/jpeg;base64,' + item.orig_b64;
+      document.getElementById('exp-cam').src = 'data:image/jpeg;base64,' + item.cam_b64;
+      const aiRight = (item.pred_label === item.true_label);
+      document.getElementById('exp-details').innerHTML = `
+        <strong>Category:</strong> ${item.category} &nbsp;|&nbsp;
+        <strong>Actual:</strong> ${item.true_label.toUpperCase()} &nbsp;|&nbsp;
+        <strong>AI Prediction:</strong>
+        <span style="color:${aiRight ? 'var(--green)' : 'var(--red)'};font-weight:700;">${item.pred_label.toUpperCase()}</span>
+        (Animal: ${item.animal_prob}%, Food: ${item.food_prob}%)
+      `;
+    }
+
+    initApp();
+  </script>
+</body>
+</html>
